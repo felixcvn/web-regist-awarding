@@ -2,8 +2,13 @@ import { NextResponse } from 'next/server';
 import { verifyAdminAuth } from '@/lib/auth';
 import { getAllParticipants, writeAuditLog } from '@/lib/db';
 import { rateLimit, getClientIp, rateLimitResponse } from '@/lib/ratelimit';
-import { csvSafe } from '@/lib/validation';
+import { adminRegistrationSchema, csvSafe } from '@/lib/validation';
 import { apiErrorResponse } from '@/lib/apiErrors';
+import { validateCsrf, validateOrigin, forbiddenResponse } from '@/lib/csrf';
+import { readJsonBody } from '@/lib/requestBody';
+import { toPublicTicket } from '@/lib/publicTicket';
+import { issueStudentTicket } from '@/lib/registration';
+import { CATEGORY_OPTIONS, type CategoryType } from '@/lib/types';
 
 export async function GET(request: Request) {
   const ip = getClientIp(request);
@@ -53,5 +58,58 @@ export async function GET(request: Request) {
     return NextResponse.json({ participants });
   } catch (error) {
     return apiErrorResponse(error, 'Gagal mengambil data peserta.');
+  }
+}
+
+// Admin-only registration. The public route stays closed while the committee
+// still needs to issue tickets manually.
+export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  const limit = await rateLimit(`admin-register:${ip}`, 30, 60_000);
+  if (!limit.allowed) return rateLimitResponse(limit);
+
+  try {
+    const isAuthed = await verifyAdminAuth();
+    if (!isAuthed) {
+      return NextResponse.json({ error: 'Akses ditolak.' }, { status: 401 });
+    }
+
+    if (!validateOrigin(request) || !validateCsrf(request)) {
+      return forbiddenResponse();
+    }
+
+    const parsed = adminRegistrationSchema.safeParse(await readJsonBody(request));
+    if (!parsed.success) {
+      const first = parsed.error.issues[0]?.message || 'Data tidak valid.';
+      return NextResponse.json({ error: `Data tidak valid: ${first}` }, { status: 400 });
+    }
+    const { nimNip, name, category, email, phone } = parsed.data;
+
+    if (!CATEGORY_OPTIONS.includes(category as CategoryType)) {
+      return NextResponse.json({ error: 'Kategori civitas tidak valid!' }, { status: 400 });
+    }
+
+    const issued = await issueStudentTicket({
+      nimNip,
+      name,
+      category: category as CategoryType,
+      batch: '-',
+      prodi: '-',
+      email,
+      phone,
+    });
+    if (!issued.ok) {
+      return NextResponse.json({ error: issued.error }, { status: issued.status });
+    }
+
+    await writeAuditLog('admin_create_participant', ip, issued.participant.id);
+    return NextResponse.json({
+      success: true,
+      emailSent: issued.emailSent,
+      participant: toPublicTicket(issued.participant),
+      ticketUrl: issued.ticketUrl,
+    });
+  } catch (error) {
+    return apiErrorResponse(error, 'Gagal mendaftarkan peserta.');
   }
 }

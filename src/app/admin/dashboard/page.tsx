@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Participant, CATEGORY_OPTIONS, BATCH_OPTIONS, NOMINASI_CATEGORY_OPTIONS } from '@/lib/types';
-import { Users, UserCheck, UserX, Download, Search, QrCode, LogOut, RefreshCw, Sparkles, Filter, Trash2, Loader2, Upload, Plus, Edit3, Image, Copy, CheckCircle2, AlertCircle, LoaderCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Users, UserCheck, UserX, UserPlus, Download, Search, QrCode, LogOut, RefreshCw, Sparkles, Filter, Trash2, Loader2, Upload, Plus, Edit3, Image, Copy, CheckCircle2, AlertCircle, LoaderCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { secureFetch } from '@/lib/csrfClient';
 import GardenFrame from '@/components/GardenFrame';
@@ -58,6 +58,10 @@ export default function AdminDashboardPage() {
 
   // Student import state
   const [showImportDialog, setShowImportDialog] = useState(false);
+  const [showRegisterDialog, setShowRegisterDialog] = useState(false);
+  const [registerLoading, setRegisterLoading] = useState(false);
+  const [registerError, setRegisterError] = useState('');
+  const [registerForm, setRegisterForm] = useState({ nimNip: '', name: '', category: '', email: '', phone: '' });
   const [importLoading, setImportLoading] = useState(false);
   const [previewData, setPreviewData] = useState<StudentImportPreview | null>(null);
   const [commitLoading, setCommitLoading] = useState(false);
@@ -238,6 +242,51 @@ export default function AdminDashboardPage() {
       setNotice('Koneksi gagal saat menghapus peserta.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const openRegisterDialog = () => {
+    setRegisterForm({ nimNip: '', name: '', category: '', email: '', phone: '' });
+    setRegisterError('');
+    setShowRegisterDialog(true);
+  };
+
+  const handleRegisterParticipant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegisterError('');
+    setRegisterLoading(true);
+    // Open the ticket tab synchronously; popups opened after an await are blocked.
+    const ticketWindow = window.open('about:blank', '_blank');
+    try {
+      const res = await secureFetch('/api/admin/participants', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(registerForm),
+      });
+      if (res.status === 401) {
+        ticketWindow?.close();
+        router.push('/admin/login');
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        ticketWindow?.close();
+        setRegisterError(data.error || 'Gagal mendaftarkan peserta.');
+        return;
+      }
+      if (ticketWindow) ticketWindow.location.href = data.ticketUrl;
+      setShowRegisterDialog(false);
+      setNotice(
+        data.emailSent
+          ? `Peserta ${data.participant.name} berhasil didaftarkan & email tiket dikirim.`
+          : `Peserta ${data.participant.name} berhasil didaftarkan.`
+      );
+      await fetchParticipants();
+    } catch {
+      ticketWindow?.close();
+      setRegisterError('Koneksi gagal saat mendaftarkan peserta.');
+    } finally {
+      setRegisterLoading(false);
     }
   };
 
@@ -576,6 +625,14 @@ export default function AdminDashboardPage() {
               <UserX className="w-3.5 h-3.5" />
               Belum Registrasi
             </Link>
+
+            <button
+              onClick={openRegisterDialog}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gold text-ink text-xs font-bold hover:bg-gold-light transition-colors shadow-md"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              Tambah Peserta
+            </button>
 
             <button
               onClick={() => setShowImportDialog(true)}
@@ -1215,6 +1272,137 @@ export default function AdminDashboardPage() {
                   className="flex-1 px-4 py-3 rounded-xl bg-gold text-ink text-xs font-bold hover:bg-gold-light transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
                 >
                   {nominasiLoading ? 'Menyimpan...' : nominasiDialogMode === 'create' ? 'Buat Tim' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      {/* Admin Registration Dialog */}
+      <div
+        className={`fixed inset-0 z-[100] flex items-center justify-center p-4 ${showRegisterDialog ? '' : 'hidden'}`}
+      >
+        <div
+          className="absolute inset-0 bg-surface-base/80 backdrop-blur-sm"
+          onClick={() => !registerLoading && setShowRegisterDialog(false)}
+        />
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tambah Peserta"
+          className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border bg-gradient-to-b from-surface-card via-surface-card-2 to-surface-base shadow-[0_0_60px_rgba(0,0,0,0.85)] animate-[dialogIn_180ms_cubic-bezier(0.16,1,0.3,1)]"
+          style={{ borderColor: 'rgba(183, 156, 232, 0.4)' }}
+        >
+          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-bloom-pink to-transparent" />
+
+          <div className="p-6 sm:p-8">
+            <div className="flex items-center justify-between mb-6">
+              <div>
+                <h3 className="font-cinzel text-xl font-bold text-ivory tracking-wide">Tambah Peserta</h3>
+                <p className="text-[10px] text-ink/60 mt-1">
+                  Prodi dan angkatan diambil otomatis dari data mahasiswa aktif.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRegisterDialog(false)}
+                disabled={registerLoading}
+                className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-ink transition-colors disabled:opacity-50"
+                title="Tutup"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleRegisterParticipant} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gold mb-2">NIM <span className="text-red-400">*</span></label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={12}
+                  value={registerForm.nimNip}
+                  onChange={(e) => setRegisterForm((f) => ({ ...f, nimNip: e.target.value.replace(/\D/g, '') }))}
+                  placeholder="12 digit NIM"
+                  disabled={registerLoading}
+                  className="w-full px-4 py-3 rounded-xl bg-field border border-bloom-pink/20 text-xs text-ivory placeholder-ink/40 outline-hidden focus:border-bloom-pink disabled:opacity-50 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gold mb-2">Nama Lengkap <span className="text-red-400">*</span></label>
+                <input
+                  type="text"
+                  value={registerForm.name}
+                  onChange={(e) => setRegisterForm((f) => ({ ...f, name: e.target.value }))}
+                  placeholder="Sesuai SIAKAD UNEJ"
+                  disabled={registerLoading}
+                  className="w-full px-4 py-3 rounded-xl bg-field border border-bloom-pink/20 text-xs text-ivory placeholder-ink/40 outline-hidden focus:border-bloom-pink disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gold mb-2">Kategori Civitas <span className="text-red-400">*</span></label>
+                <select
+                  value={registerForm.category}
+                  onChange={(e) => setRegisterForm((f) => ({ ...f, category: e.target.value }))}
+                  disabled={registerLoading}
+                  className="w-full px-4 py-3 rounded-xl bg-field border border-bloom-pink/20 text-xs text-ivory outline-hidden focus:border-bloom-pink disabled:opacity-50 cursor-pointer"
+                >
+                  <option value="">Pilih kategori…</option>
+                  {CATEGORY_OPTIONS.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gold mb-2">Email <span className="text-red-400">*</span></label>
+                <input
+                  type="email"
+                  value={registerForm.email}
+                  onChange={(e) => setRegisterForm((f) => ({ ...f, email: e.target.value }))}
+                  placeholder="nama@mail.unej.ac.id"
+                  disabled={registerLoading}
+                  className="w-full px-4 py-3 rounded-xl bg-field border border-bloom-pink/20 text-xs text-ivory placeholder-ink/40 outline-hidden focus:border-bloom-pink disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gold mb-2">No. WhatsApp</label>
+                <input
+                  type="tel"
+                  value={registerForm.phone}
+                  onChange={(e) => setRegisterForm((f) => ({ ...f, phone: e.target.value }))}
+                  placeholder="Opsional"
+                  disabled={registerLoading}
+                  className="w-full px-4 py-3 rounded-xl bg-field border border-bloom-pink/20 text-xs text-ivory placeholder-ink/40 outline-hidden focus:border-bloom-pink disabled:opacity-50"
+                />
+              </div>
+
+              {registerError && (
+                <div className="p-3 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-[11px] flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <span>{registerError}</span>
+                </div>
+              )}
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRegisterDialog(false)}
+                  disabled={registerLoading}
+                  className="flex-1 px-4 py-3 rounded-xl bg-surface-card border border-bloom-pink/30 text-xs font-bold text-bloom-pink hover:bg-surface-card transition-colors disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={registerLoading || !registerForm.nimNip || !registerForm.name || !registerForm.category || !registerForm.email}
+                  className="flex-1 px-4 py-3 rounded-xl bg-gold text-ink text-xs font-bold hover:bg-gold-light transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
+                >
+                  {registerLoading ? 'Mendaftarkan...' : 'Daftarkan & Buka Tiket'}
                 </button>
               </div>
             </form>

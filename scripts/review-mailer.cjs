@@ -188,26 +188,32 @@ async function checkRegistrationMailOutcomes({ load }) {
     const mailCalls = [];
     const creations = [];
     const errors = [];
+    const dbMock = { createParticipant: async (participant) => {
+      creations.push(participant);
+      return scenario.duplicate ? { error: 'NIM sudah terdaftar.', status: 409 } : { participant: sample };
+    } };
+    const mailerMock = { sendInvitationEmail: async (input) => {
+      mailCalls.push(input);
+      if (scenario.mailFailure) throw new Error('Synthetic SMTP rejection');
+      return { sent: !!scenario.mailSent };
+    } };
+    const ratelimitMock = {
+      getClientIp: () => '198.18.0.1',
+      rateLimit: async (bucket, maximum, windowMs) => {
+        limits.push({ bucket, maximum, windowMs });
+        if (bucket.startsWith('register:email:') && scenario.quotaFailure) throw new Error('Synthetic quota-store failure');
+        return { allowed: bucket.startsWith('register:email:') ? scenario.quotaAllowed !== false : true };
+      },
+      rateLimitResponse: () => { throw new Error('Unexpected IP quota failure'); },
+    };
     const route = load('src/app/api/register/route.ts', {
       'next/server': { NextResponse: { json: (value, init) => Response.json(value, init) } },
-      '@/lib/db': { createParticipant: async (participant) => {
-        creations.push(participant);
-        return scenario.duplicate ? { error: 'NIM sudah terdaftar.', status: 409 } : { participant: sample };
-      } },
-      '@/lib/mailer': { sendInvitationEmail: async (input) => {
-        mailCalls.push(input);
-        if (scenario.mailFailure) throw new Error('Synthetic SMTP rejection');
-        return { sent: !!scenario.mailSent };
-      } },
-      '@/lib/ratelimit': {
-        getClientIp: () => '198.18.0.1',
-        rateLimit: async (bucket, maximum, windowMs) => {
-          limits.push({ bucket, maximum, windowMs });
-          if (bucket.startsWith('register:email:') && scenario.quotaFailure) throw new Error('Synthetic quota-store failure');
-          return { allowed: bucket.startsWith('register:email:') ? scenario.quotaAllowed !== false : true };
-        },
-        rateLimitResponse: () => { throw new Error('Unexpected IP quota failure'); },
-      },
+      '@/lib/db': dbMock,
+      './db': dbMock,
+      '@/lib/mailer': mailerMock,
+      './mailer': mailerMock,
+      '@/lib/ratelimit': ratelimitMock,
+      './ratelimit': ratelimitMock,
     }, { process: { env: { NODE_ENV: 'production', REGISTRATION_OPEN: 'true' } }, console: { ...console, error: (...values) => errors.push(values) } });
     const request = new Request(`${origin}/api/register`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

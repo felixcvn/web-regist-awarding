@@ -26,6 +26,14 @@ export const registrationSchema = z.object({
 
 export type RegistrationPayload = z.infer<typeof registrationSchema>;
 
+export const adminRegistrationSchema = z.object({
+  nimNip: studentNimSchema,
+  name: z.string().trim().min(1).max(120),
+  category: z.string().trim().min(1).max(40),
+  email: z.string().trim().email().max(120),
+  phone: z.string().trim().max(20).optional().default('-'),
+}).strict();
+
 export const qrTokenSchema = z.string().trim().min(1).max(64);
 export const checkinSchema = z.object({ qrToken: qrTokenSchema });
 export const loginSchema = z.object({ pin: z.string().trim().min(1).max(128) });
